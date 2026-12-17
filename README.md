@@ -1,10 +1,10 @@
 # AI Research Assistant — LLM Research & Analysis Orchestration
 
-An experimental **FastAPI** service that connects web search, LLM summarisation, stored knowledge retrieval, and a **LangGraph** analysis workflow.
+Experimental FastAPI service for Tavily web search, OpenAI summaries, embeddings and LangGraph analysis. Research metadata goes to PostgreSQL via SQLAlchemy, embedding records to MongoDB, repeated responses use Redis, and raw text artifacts use Amazon S3. The graph validates input, expands context, embeds, retrieves and synthesizes.
 
 The project explores how an AI application can coordinate an API, relational metadata, embeddings, artifact storage, and caching. It is a prototype for technical review; the repository does not establish a production deployment or benchmark.
 
-[Author portfolio](https://hamza-khan-portfolio.hamzakhan102003.chatgpt.site/) · [LinkedIn](https://www.linkedin.com/in/muhammadhamzakhan/)
+[Author portfolio](https://muhammadhamzakhan.vercel.app/) · [LinkedIn](https://www.linkedin.com/in/muhammadhamzakhan/)
 
 ## Implemented structure
 
@@ -101,4 +101,4 @@ The useful engineering focus is the orchestration and data flow. Claims about de
 
 ## Contact
 
-[Portfolio](https://hamza-khan-portfolio.hamzakhan102003.chatgpt.site/) · [LinkedIn](https://www.linkedin.com/in/muhammadhamzakhan/) · [Email](mailto:hamzakhan102003@gmail.com)
+[Portfolio](https://muhammadhamzakhan.vercel.app/) · [LinkedIn](https://www.linkedin.com/in/muhammadhamzakhan/) · [Email](mailto:hamzakhan102003@gmail.com)

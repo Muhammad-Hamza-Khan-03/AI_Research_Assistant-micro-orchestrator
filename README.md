@@ -1,104 +1,117 @@
-# AI Research Assistant — LLM Research & Analysis Orchestration
+# AI Research Assistant: FastAPI, LangChain and LangGraph service for web research and RAG-style analysis
 
-Experimental FastAPI service for Tavily web search, OpenAI summaries, embeddings and LangGraph analysis. Research metadata goes to PostgreSQL via SQLAlchemy, embedding records to MongoDB, repeated responses use Redis, and raw text artifacts use Amazon S3. The graph validates input, expands context, embeds, retrieves and synthesizes.
+A Python backend with two AI endpoints. `POST /chain/research` searches the web for a topic with Tavily, asks GPT-4o-mini for a summary and tags, and stores the result across PostgreSQL (metadata), Amazon S3 (raw search text), MongoDB (OpenAI embeddings) and Redis (cache). `POST /graph/analyze` takes any text, embeds it, finds the most similar stored research, and uses a LangGraph workflow to compare the two and report insights, contradictions and gaps. It is a prototype for learning how one AI service coordinates several data stores.
 
-The project explores how an AI application can coordinate an API, relational metadata, embeddings, artifact storage, and caching. It is a prototype for technical review; the repository does not establish a production deployment or benchmark.
+**Topics:** generative AI · LLM · retrieval-augmented generation · RAG · LangChain · LangGraph · OpenAI API · GPT-4o-mini · embeddings · semantic search · FastAPI · PostgreSQL · SQLAlchemy · MongoDB · Redis · Amazon S3 · boto3 · Tavily · Python backend
 
-[Author portfolio](https://muhammadhamzakhan.vercel.app/) · [LinkedIn](https://www.linkedin.com/in/muhammadhamzakhan/)
+## What it does
 
-## Implemented structure
+**Research** (`POST /chain/research`, body `{"topic": "..."}`)
 
-| Component | Role |
+1. Returns the cached answer if the same topic was asked in the last hour (Redis).
+2. Searches Tavily for 5 results (falls back to dummy results when no key is set).
+3. Summarises them with GPT-4o-mini (temperature 0.2) into JSON: a summary and 5 to 10 tags.
+4. Saves topic, summary and tags in PostgreSQL, uploads the raw results to S3, and stores an embedding of the summary in MongoDB.
+
+**Analyze** (`POST /graph/analyze`, body `{"text": "..."}`) runs a LangGraph `StateGraph`:
+
+`validate → normalise → embed (text-embedding-3-large) → retrieve top 5 similar research → synthesise with GPT-4o-mini (temperature 0)`
+
+## Architecture
+
+```mermaid
+flowchart LR
+  client["HTTP client"] --> api["FastAPI"]
+  subgraph R["POST /chain/research (LangChain)"]
+    c1{"Redis cache?"} -->|miss| tav["Tavily search"] --> sum["GPT-4o-mini<br/>summary + tags"]
+  end
+  subgraph A["POST /graph/analyze (LangGraph)"]
+    v["validate"] --> n["normalise"] --> e["embed<br/>text-embedding-3-large"] --> ret["retrieve top 5<br/>cosine similarity"] --> syn["GPT-4o-mini<br/>insights, contradictions, gaps"]
+  end
+  api --> R
+  api --> A
+  sum --> pg[("PostgreSQL<br/>topic, summary, tags")]
+  sum --> s3[("Amazon S3<br/>raw search text")]
+  sum --> mg[("MongoDB<br/>embeddings")]
+  sum --> rd[("Redis")]
+  ret --> mg
+  ret --> pg
+```
+
+Why four stores: PostgreSQL holds structured records you query by ID or date; S3 holds large raw text cheaply; MongoDB holds variable-length vectors next to their metadata; Redis returns repeated answers without paying for another LLM call.
+
+## Tech stack
+
+| Area | Tools |
 |---|---|
-| FastAPI routes | Research and analysis request/response schemas |
-| LangChain + OpenAI | Research summaries and structured analysis |
-| LangGraph | Validation, normalisation, embedding, retrieval, and synthesis stages |
-| PostgreSQL + SQLAlchemy | Research metadata and summaries |
-| MongoDB | Stored embedding records |
-| Redis | Cached research and analysis responses |
-| S3 | Raw research text artifacts |
-| Tavily integration | Web search input for the research pipeline |
+| API | Python 3.12, FastAPI, Pydantic, Uvicorn |
+| LLM orchestration | LangChain (prompt templates, `ChatOpenAI`), LangGraph (`StateGraph`) |
+| Models | OpenAI GPT-4o-mini, OpenAI `text-embedding-3-large` |
+| Search | Tavily API |
+| Storage | PostgreSQL with SQLAlchemy, MongoDB with PyMongo, Redis, Amazon S3 with boto3 |
+| Packaging | uv (`uv.lock`) or pip |
 
-## Request paths
+## Run it locally
 
-| Method | Route | Purpose |
-|---|---|---|
-| GET | / | Service identification response |
-| POST | /chain/research | Search for a topic, summarise it, and store research artifacts |
-| POST | /graph/analyze | Compare submitted text with stored related research |
-| GET | /docs | FastAPI interactive API documentation |
-
-Research input:
-
-```json
-{"topic": "Retrieval augmented generation evaluation"}
-```
-
-Analysis input:
-
-```json
-{"text": "The research text to compare with previously stored knowledge."}
-```
-
-These are request examples, not recorded successful responses.
-
-## Repository map
-
-- `main.py`: application setup and route registration.
-- `routers/`: HTTP adapters.
-- `schemas/`: request and response models.
-- `services/research_service.py`: search → summary → persistence workflow.
-- `services/analyze_service.py`: LangGraph analysis stages.
-- `tools/`: search, embeddings, retrieval, caching, and S3 helpers.
-- `models/`: research and embedding models.
-- `test/database_test/`: service connectivity scripts.
-
-## Local setup
-
-Create a Python virtual environment and install the repository dependencies:
+You need PostgreSQL, MongoDB and Redis running, an S3 bucket, and OpenAI and Tavily keys.
 
 ```bash
 git clone https://github.com/Muhammad-Hamza-Khan-03/AI_Research_Assistant-micro-orchestrator.git
 cd AI_Research_Assistant-micro-orchestrator
-python -m venv .venv
-source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Configure local environment values in an uncommitted `.env` file:
+Create `.env`:
 
-| Variable | Purpose |
-|---|---|
-| POSTGRES_URI | SQLAlchemy PostgreSQL connection |
-| MONGO_URI | MongoDB connection |
-| MONGO_DB_NAME | Database containing embedding records |
-| REDIS_URI | Redis connection |
-| OPENAI_API_KEY | OpenAI model and embedding requests |
-| TAVILY_API_KEY | Tavily web search |
-| AWS_ACCESS_KEY / AWS_SECRET_KEY | S3 credentials expected by the configuration |
-| AWS_S3_BUCKET | Research artifact bucket |
-
-Review `config.py` and the tool modules for defaults and required service configuration. Use your own development services; never commit real credentials.
-
-After configuring PostgreSQL and MongoDB, initialise the project collections and tables:
-
-```bash
-python init_db.py
-uvicorn main:app --reload
+```
+POSTGRES_URI=postgresql://user:pass@localhost:5432/research
+MONGO_URI=mongodb://localhost:27017
+MONGO_DB_NAME=research_db
+REDIS_URI=redis://localhost:6379/0
+OPENAI_API_KEY=...
+TAVILY_API_KEY=...
+AWS_ACCESS_KEY=...
+AWS_SECRET_KEY=...
+AWS_S3_BUCKET=...
 ```
 
-Visit http://127.0.0.1:8000/docs. Startup requires the configured dependencies. Model, search, and storage calls may incur provider costs.
+```bash
+python init_db.py               # create tables and collections
+uvicorn main:app --reload       # docs at http://127.0.0.1:8000/docs
+```
 
-## Current limitations
+`test/database_test/` has small scripts to check each connection on its own.
 
-- The analysis route adapter currently accesses the service result through attributes, while the service formats a dictionary. That adapter needs correction and an integration check before the route can be described as working end to end.
-- LangGraph state handling and response schemas require validation with the installed dependency versions.
-- The repository contains connectivity scripts rather than evidence of a complete automated test suite.
-- This snapshot does not include CI/CD configuration or a production monitoring stack.
-- Output quality, latency, retrieval accuracy, and operational behaviour have not been benchmarked here.
+## Known issues and next steps
 
-The useful engineering focus is the orchestration and data flow. Claims about deployment and reliability should follow measured validation.
+- **`/graph/analyze` route bug:** the service returns a dictionary but the router reads it with attribute access (`result.insights`), so the endpoint fails until the router uses `result["insights"]`.
+- **Similarity search is a full scan in Python.** Every analyze call loads all embeddings from MongoDB and computes cosine similarity in a loop. Fine for hundreds of records; for more, use MongoDB Atlas Vector Search, pgvector or a vector database.
+- **Embedding mismatch risk:** research embeddings and query embeddings must use the same model; vectors of different lengths are skipped silently.
+- **LLM JSON parsing** falls back to raw text on failure; structured output (`with_structured_output`) would be safer.
+- CORS allows all origins. No automated tests or CI.
 
-## Contact
+## Project layout
 
-[Portfolio](https://muhammadhamzakhan.vercel.app/) · [LinkedIn](https://www.linkedin.com/in/muhammadhamzakhan/) · [Email](mailto:hamzakhan102003@gmail.com)
+```
+main.py                       FastAPI app and routers
+routers/                      research, analyze
+services/research_service.py  search → summarise → store
+services/analyze_service.py   LangGraph nodes and graph
+tools/                        Tavily search, OpenAI embeddings, retrieval, Redis cache, S3 upload
+models/                       SQLAlchemy and embedding models
+schemas/                      Pydantic request and response models
+config.py, dependency.py      settings and database sessions
+init_db.py                    create tables and collections
+```
+
+## What this project shows
+
+- Building LLM features behind a typed REST API.
+- Using LangChain for a single chain and LangGraph for a multi-step workflow.
+- Choosing storage by data shape: relational, object, document and cache.
+- A simple retrieval step for RAG, and where it stops scaling.
+
+## Author
+
+Muhammad Hamza Khan, Full-Stack AI Engineer, Lahore, Pakistan · [Portfolio](https://muhammadhamzakhan.vercel.app/) · [LinkedIn](https://www.linkedin.com/in/muhammadhamzakhan/) · [GitHub](https://github.com/Muhammad-Hamza-Khan-03)
